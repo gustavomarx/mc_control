@@ -146,10 +146,29 @@ scripts/seed.ts
 - Sub-módulos: Lote (`MensagensLote.tsx`) e Individual
 - `lerXlsx()`: lê arquivo AVEC ou arquivo de recuperação; detecta header por 'cliente'/'hora'
   - Fallback de colunas: cliente/nome, celular/telefone/fone, serviço/servico/servi, etc.
-- `filtrarEDeduplicar()`: filtra por status + deduplicação por celular ou nome
+- `filtrar()` (período quando o arquivo tem data; status quando o arquivo tem status) + `deduplicar()` por celular ou nome
 - `normStatus(s)`: normaliza status sem acento (evita mismatch 'Recuperação' vs 'Recuperacao')
-- `STATUS_OPCOES`: inclui `'Recuperacao'` para arquivos gerados pelo CRM
-- Templates salvos no Firestore (`mensagem_templates`), variáveis: `{nome}`, `{data}`, `{hora}`, `{servicos}`, `{profissional}`, `{studio}`
+- `STATUS_OPCOES` (em `src/lib/periodo-mensagens.ts`): inclui `'Recuperacao'` para arquivos gerados pelo CRM
+- Templates salvos no Firestore (`mensagens_templates`), variáveis: `{nome}`, `{data}`, `{hora}`, `{servicos}`, `{profissional}`, `{studio}`
+- Cada template define (Gerenciar templates):
+  - `relatorio`: `0051` (agendamentos) | `0001` (aniversariantes) | `arquivo` (manual, ex.: CRM › Recuperação).
+    Sem o campo: categoria aniversario → 0001, resto → 0051 (`relatorioDoTemplate`)
+  - `periodoPadrao`: hoje | d+1 | d+2 | d-1 | semana_anterior | semana_atual | proxima_semana | mes_anterior | mes_atual | proximo_mes
+    (`calcularPeriodo`, seg–sáb: D+1 no sábado = segunda, D-1 na segunda = sábado, "hoje" na segunda inclui domingo,
+    semana = seg a sáb). Feriado não é considerado
+  - `statusPadrao[]`: filtros de status (vários). 0001 não tem status → filtro ignorado
+- Card "Relatório AVEC": chips de período (padrão do template ★, customizável com datas) + quadro com
+  **Importar do AVEC** (mc_extension, mesmo protocolo das Importações via `useExtensaoAvec`, key `mensagens_<codigo>`)
+  ou arrastar o XLSX. Ao chegar o arquivo já processa. Arquivo arrastado também é filtrado pelo período
+  (0001 compara só dia/mês do nascimento)
+- Erros da extensão traduzidos em `src/lib/erros-avec.ts` (redirect para avec.app = "não está logado no AVEC")
+
+## mc_extension (pasta `workspace/mc_extension`, publicada em `public/mc_extension.zip`)
+- O zip é gerado da pasta inteira (manifest na raiz, caminhos com `/`); subir `version` no manifest a cada mudança
+- Importação do AVEC não deixa arquivo no disco (v1.6): o interceptor de `URL.createObjectURL` pega os bytes e
+  bloqueia o clique no `<a download href="blob:">`; `vigiarDownloadsAvec()` cancela/apaga (`removeFile` + `erase`)
+  qualquer download vindo de avec.beauty/avec.app enquanto a aba do AVEC está aberta (+8s).
+  `DownloadItem` não tem `tabId`: reconhecer o download pela origem
 - Envio semi-automático: abre WhatsApp Web numa aba compartilhada, usuário confirma cada envio
 - Histórico salvo em `mensagens_enviadas`
 

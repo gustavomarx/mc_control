@@ -2,7 +2,12 @@
 
 import { useState, useRef, useEffect } from 'react'
 import * as XLSX from 'xlsx'
-import type { MensagemTemplate } from '@/types'
+import type { MensagemTemplate, RelatorioTemplate, RegraPeriodoTemplate } from '@/types'
+import { useExtensaoAvec } from '@/hooks/useExtensaoAvec'
+import {
+  type Periodo, REGRAS_PERIODO, RELATORIOS, STATUS_OPCOES, calcularPeriodo, chave, rotuloPeriodo,
+  relatorioDoTemplate, dataNoPeriodo, dataBRparaChave,
+} from '@/lib/periodo-mensagens'
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -21,9 +26,24 @@ interface RegistroProcessado extends AgendamentoRaw {
   profissionais: string[]
 }
 
+type RegraUI = RegraPeriodoTemplate | 'personalizado'
+
 // ── Utilities ──────────────────────────────────────────────────────────────────
 
-const STATUS_OPCOES = ['Agendado', 'Confirmado', 'Aguardando', 'Em Atendimento', 'Pago', 'Finalizado', 'Faltou', 'Cancelado', 'Recuperacao']
+// Estado inicial de período/relatório/status a partir do template
+function configDoTemplate(t: MensagemTemplate | null): {
+  relatorio: RelatorioTemplate; regra: RegraUI; periodo: Periodo; status: Set<string>
+} {
+  const relatorio = relatorioDoTemplate(t)
+  const regra = t?.periodoPadrao ?? null
+  const hoje = chave(new Date())
+  return {
+    relatorio,
+    regra: regra ?? 'personalizado',
+    periodo: regra ? calcularPeriodo(regra) : { inicio: hoje, fim: hoje },
+    status: new Set(t?.statusPadrao ?? []),
+  }
+}
 
 function normalizarData(v: unknown): string {
   if (!v) return ''
@@ -86,7 +106,7 @@ function lerXlsx(arrayBuffer: ArrayBuffer): AgendamentoRaw[] {
     return -1
   }
   const C = {
-    dataReserva:  col(['data reserva', 'data da reserva', 'data']),
+    dataReserva:  col(['data reserva', 'data da reserva', 'nascimento', 'data']),
     hora:         col(['hora']),
     cliente:      col(['cliente', 'nome']),
     celular:      col(['celular', 'telefone', 'fone', 'whatsapp']),
@@ -117,12 +137,38 @@ function normStatus(s: string): string {
   return s.trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
 }
 
-function filtrarEDeduplicar(registros: AgendamentoRaw[], statusFiltro: string[]): RegistroProcessado[] {
-  const filtroNorm = statusFiltro.map(normStatus)
-  const lista = filtroNorm.length === 0
-    ? registros
-    : registros.filter(r => filtroNorm.includes(normStatus(r.status)))
+// Ordem cronológica: data (AAAA-MM-DD) + hora
+function ordemTempo(r: { dataReserva: string; hora: string }): string {
+  return `${dataBRparaChave(r.dataReserva) ?? ''} ${r.hora}`
+}
 
+interface FiltroInfo {
+  noArquivo: number
+  noPeriodo: number
+  periodoAplicado: boolean   // false = arquivo sem coluna de data
+  statusAplicado: boolean    // false = arquivo sem coluna de status (ex.: 0001)
+}
+
+// Período (quando o arquivo tem data) → status (quando o arquivo tem status)
+function filtrar(
+  registros: AgendamentoRaw[],
+  periodo: Periodo | null,
+  modo: 'data' | 'aniversario',
+  statusFiltro: string[],
+): { lista: AgendamentoRaw[]; info: FiltroInfo } {
+  const temData = registros.some(r => dataBRparaChave(r.dataReserva))
+  const periodoAplicado = !!periodo && temData
+  const noPeriodo = periodoAplicado ? registros.filter(r => dataNoPeriodo(r.dataReserva, periodo!, modo)) : registros
+
+  const temStatus = registros.some(r => r.status)
+  const filtroNorm = statusFiltro.map(normStatus)
+  const statusAplicado = temStatus && filtroNorm.length > 0
+  const lista = statusAplicado ? noPeriodo.filter(r => filtroNorm.includes(normStatus(r.status))) : noPeriodo
+
+  return { lista, info: { noArquivo: registros.length, noPeriodo: noPeriodo.length, periodoAplicado, statusAplicado } }
+}
+
+function deduplicar(lista: AgendamentoRaw[]): RegistroProcessado[] {
   const map = new Map<string, RegistroProcessado>()
   for (const r of lista) {
     const chave = r.celular || r.cliente.toLowerCase().trim()
@@ -132,10 +178,11 @@ function filtrarEDeduplicar(registros: AgendamentoRaw[], statusFiltro: string[])
       const merged = map.get(chave)!
       if (r.servico && !merged.servicos.includes(r.servico)) merged.servicos.push(r.servico)
       if (r.profissional && !merged.profissionais.includes(r.profissional)) merged.profissionais.push(r.profissional)
-      if (r.hora < merged.hora) merged.hora = r.hora
+      // Fica com o primeiro horário (mesmo dia) ou a primeira visita (vários dias)
+      if (ordemTempo(r) < ordemTempo(merged)) { merged.hora = r.hora; merged.dataReserva = r.dataReserva }
     }
   }
-  return Array.from(map.values()).sort((a, b) => a.hora.localeCompare(b.hora))
+  return Array.from(map.values()).sort((a, b) => ordemTempo(a).localeCompare(ordemTempo(b)))
 }
 
 function gerarMensagem(r: RegistroProcessado, studio: string, templateTxt: string): string {
@@ -176,11 +223,20 @@ export default function MensagensLote({ templates, isAdmin, onAbrirTemplates }: 
   const [templateAtivo, setTemplateAtivo] = useState<MensagemTemplate | null>(templates[0] ?? null)
   const [textoEditado, setTextoEditado] = useState(templates[0]?.conteudo ?? '')
 
+  // Relatório + período (padrão do template, customizável antes de importar)
+  const [config0] = useState(() => configDoTemplate(templates[0] ?? null))
+  const [relatorio, setRelatorio] = useState<RelatorioTemplate>(config0.relatorio)
+  const [regra, setRegra] = useState<RegraUI>(config0.regra)
+  const [periodo, setPeriodo] = useState<Periodo>(config0.periodo)
+
   const [dadosImportados, setDadosImportados] = useState<AgendamentoRaw[]>([])
   const [nomeArquivo, setNomeArquivo] = useState('')
+  const [importacao, setImportacao] = useState<{ origem: 'avec' | 'arquivo'; relatorio: RelatorioTemplate; periodo: Periodo | null } | null>(null)
+  const [filtroInfo, setFiltroInfo] = useState<FiltroInfo | null>(null)
   const inputRef = useRef<HTMLInputElement>(null)
+  const [arrastando, setArrastando] = useState(false)
 
-  const [statusSelecionados, setStatusSelecionados] = useState<Set<string>>(new Set())
+  const [statusSelecionados, setStatusSelecionados] = useState<Set<string>>(config0.status)
   const [studioNome, setStudioNome] = useState('Studio Meus Cílios - São José')
 
   const [comTelefone, setComTelefone] = useState<RegistroProcessado[]>([])
@@ -214,6 +270,17 @@ export default function MensagensLote({ templates, isAdmin, onAbrirTemplates }: 
     }
   }, [templates, templateAtivo])
 
+  // Importação automática pela mc_extension (mesmo fluxo da tela de Importações)
+  // Relatório e período do pedido em andamento (a pessoa pode mexer na tela enquanto baixa)
+  const pedidoAvecRef = useRef<{ relatorio: RelatorioTemplate; periodo: Periodo } | null>(null)
+  const avec = useExtensaoAvec(async (_key, file, opts) => {
+    const dados = await lerArquivo(file)
+    const rel = pedidoAvecRef.current?.relatorio ?? relatorio
+    const p = opts ? { inicio: opts.inicio, fim: opts.fim } : (pedidoAvecRef.current?.periodo ?? periodo)
+    carregarDados(dados, file.name, { origem: 'avec', relatorio: rel, periodo: p })
+    processarDados(dados, p, rel)
+  })
+
   function showToast(msg: string) {
     clearTimeout(toastTimer.current)
     setToast(msg)
@@ -227,7 +294,40 @@ export default function MensagensLote({ templates, isAdmin, onAbrirTemplates }: 
   function selecionarTemplate(t: MensagemTemplate) {
     setTemplateAtivo(t)
     setTextoEditado(t.conteudo)
-    if (t.statusPadrao?.length) setStatusSelecionados(new Set(t.statusPadrao))
+    const c = configDoTemplate(t)
+    setStatusSelecionados(c.status)
+    setRelatorio(c.relatorio)
+    setRegra(c.regra)
+    setPeriodo(c.periodo)
+  }
+
+  // ── Período ──────────────────────────────────────────────────────────────────
+
+  function escolherRegra(r: RegraPeriodoTemplate) {
+    setRegra(r)
+    setPeriodo(calcularPeriodo(r))
+  }
+
+  function editarData(campo: 'inicio' | 'fim', valor: string) {
+    if (!valor) return
+    setRegra('personalizado')
+    setPeriodo(p => {
+      const novo = { ...p, [campo]: valor }
+      if (novo.inicio > novo.fim) { if (campo === 'inicio') novo.fim = valor; else novo.inicio = valor }
+      return novo
+    })
+  }
+
+  const regraTemplate = templateAtivo?.periodoPadrao ?? null
+  const relatorioInfo = RELATORIOS.find(r => r.value === relatorio)
+  // Dados do AVEC já importados não cobrem o período escolhido agora → precisa reimportar
+  const periodoForaDaImportacao = !!importacao?.periodo && importacao.origem === 'avec' &&
+    (periodo.inicio < importacao.periodo.inicio || periodo.fim > importacao.periodo.fim || relatorio !== importacao.relatorio)
+
+  function importarDoAvec() {
+    if (!relatorioInfo?.codigo || avec.rodando) return
+    pedidoAvecRef.current = { relatorio, periodo }
+    avec.importar({ key: `mensagens_${relatorioInfo.codigo}`, codigo: relatorioInfo.codigo, rotulo: relatorioInfo.label }, periodo.inicio, periodo.fim)
   }
 
   function restaurarTemplate() {
@@ -240,41 +340,55 @@ export default function MensagensLote({ templates, isAdmin, onAbrirTemplates }: 
 
   // ── Upload ────────────────────────────────────────────────────────────────────
 
-  function processarArquivo(file: File) {
+  async function lerArquivo(file: File): Promise<AgendamentoRaw[]> {
+    return lerXlsx(await file.arrayBuffer())
+  }
+
+  function carregarDados(dados: AgendamentoRaw[], nome: string, info: NonNullable<typeof importacao>) {
+    setDadosImportados(dados)
+    setNomeArquivo(nome)
+    setImportacao(info)
+    setFiltroInfo(null)
+    setMostrarResultados(false)
+    setEnviadas(new Set())
+  }
+
+  // Arquivo arrastado/selecionado: lê e já processa com o período e os filtros escolhidos
+  async function processarArquivo(file: File) {
     const ext = file.name.split('.').pop()?.toLowerCase()
     if (!['xlsx', 'xls'].includes(ext ?? '')) {
       alert('Selecione um arquivo .xlsx ou .xls exportado do Avec SalãoVIP.'); return
     }
-    const reader = new FileReader()
-    reader.onload = e => {
-      try {
-        const dados = lerXlsx(e.target!.result as ArrayBuffer)
-        setDadosImportados(dados)
-        setNomeArquivo(file.name)
-        setMostrarResultados(false)
-        setEnviadas(new Set())
-      } catch (err) {
-        alert('Erro ao ler o arquivo.\n' + (err instanceof Error ? err.message : ''))
-      }
+    try {
+      const dados = await lerArquivo(file)
+      const p = relatorio === 'arquivo' ? null : periodo
+      carregarDados(dados, file.name, { origem: 'arquivo', relatorio, periodo: p })
+      processarDados(dados, p, relatorio)
+    } catch (err) {
+      alert('Erro ao ler o arquivo.\n' + (err instanceof Error ? err.message : ''))
     }
-    reader.readAsArrayBuffer(file)
   }
 
   function resetUpload() {
     setDadosImportados([])
     setNomeArquivo('')
+    setImportacao(null)
+    setFiltroInfo(null)
     setMostrarResultados(false)
     setEnviadas(new Set())
+    avec.limpar()
     if (inputRef.current) inputRef.current.value = ''
   }
 
   // ── Processar ──────────────────────────────────────────────────────────────────
 
-  function processar() {
-    if (!dadosImportados.length) return
-    const filtrados = filtrarEDeduplicar(dadosImportados, Array.from(statusSelecionados))
+  function processarDados(dados: AgendamentoRaw[], p: Periodo | null, rel: RelatorioTemplate) {
+    if (!dados.length) return
+    const { lista, info } = filtrar(dados, rel === 'arquivo' ? null : p, rel === '0001' ? 'aniversario' : 'data', Array.from(statusSelecionados))
+    const filtrados = deduplicar(lista)
     const comTel = filtrados.filter(r => r.celular)
     const semTel = filtrados.filter(r => !r.celular)
+    setFiltroInfo(info)
     setComTelefone(comTel)
     setSemTelefone(semTel)
     setMensagensOverride({})
@@ -282,6 +396,10 @@ export default function MensagensLote({ templates, isAdmin, onAbrirTemplates }: 
     setCardsSelecionados(new Set(comTel.map((_, i) => i)))
     setMostrarResultados(true)
     setTimeout(() => document.getElementById('lote-resultados')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 80)
+  }
+
+  function processar() {
+    processarDados(dadosImportados, relatorio === 'arquivo' ? null : periodo, relatorio)
   }
 
   // ── Card helpers ────────────────────────────────────────────────────────────────
@@ -600,35 +718,154 @@ export default function MensagensLote({ templates, isAdmin, onAbrirTemplates }: 
             </div>
           </div>
 
-          {/* ── 2. Upload ── */}
+          {/* ── 2. Relatório: período + importar do AVEC ou arrastar ── */}
           <div style={S.card}>
-            <p style={{ ...S.sectionLabel, marginBottom: 14 }}>Relatório AVEC</p>
-            {!nomeArquivo ? (
-              <div
-                style={S.uploadZone}
-                onClick={() => inputRef.current?.click()}
-                onDragOver={e => { e.preventDefault(); (e.currentTarget as HTMLElement).style.borderColor = 'var(--rose-gold)'; (e.currentTarget as HTMLElement).style.background = '#fef5ee' }}
-                onDragLeave={e => { (e.currentTarget as HTMLElement).style.borderColor = 'var(--beige)'; (e.currentTarget as HTMLElement).style.background = 'var(--cream)' }}
-                onDrop={e => { e.preventDefault(); (e.currentTarget as HTMLElement).style.borderColor = 'var(--beige)'; (e.currentTarget as HTMLElement).style.background = 'var(--cream)'; const f = e.dataTransfer.files[0]; if (f) processarArquivo(f) }}
-              >
-                <input ref={inputRef} type="file" accept=".xlsx,.xls" style={{ display: 'none' }} onChange={e => { const f = e.target.files?.[0]; if (f) processarArquivo(f) }} />
-                <div style={{ color: 'var(--beige)', marginBottom: 10, display: 'flex', justifyContent: 'center' }}>
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5} width={36} height={36}>
-                    <path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4M17 8l-5-5-5 5M12 3v12"/>
-                  </svg>
-                </div>
-                <p style={{ fontSize: 14, color: 'var(--text)', fontWeight: 500, marginBottom: 4 }}>Arraste o arquivo XLSX aqui ou clique para selecionar</p>
-                <p style={{ fontSize: 13, color: 'var(--warm-gray)' }}>Relatório exportado do Avec SalãoVIP</p>
+            <input ref={inputRef} type="file" accept=".xlsx,.xls" style={{ display: 'none' }} onChange={e => { const f = e.target.files?.[0]; if (f) processarArquivo(f); e.target.value = '' }} />
+
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap', marginBottom: 14 }}>
+              <p style={S.sectionLabel}>Relatório AVEC</p>
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                {RELATORIOS.map(r => (
+                  <button key={r.value} onClick={() => setRelatorio(r.value)} style={relatorio === r.value ? { ...S.pillActive, padding: '5px 12px' } : { ...S.pill, padding: '5px 12px' }}>
+                    {r.value === 'arquivo' ? 'Arquivo manual' : r.label}
+                  </button>
+                ))}
               </div>
-            ) : (
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10, background: '#fef5ee', border: '1.5px solid var(--rose-gold-light)', borderRadius: 8, padding: '11px 14px' }}>
-                <div style={{ flex: 1, minWidth: 0 }}>
-                  <p style={{ fontSize: 13, fontWeight: 600, color: 'var(--bordeaux-mid)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{nomeArquivo}</p>
-                  <p style={{ fontSize: 12, color: 'var(--warm-gray)', marginTop: 2 }}>{dadosImportados.length} registro{dadosImportados.length !== 1 ? 's' : ''} encontrado{dadosImportados.length !== 1 ? 's' : ''}</p>
+            </div>
+
+            {/* Período: padrão do template, customizável antes de importar */}
+            {relatorio !== 'arquivo' && (
+              <div style={{ marginBottom: 14 }}>
+                <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap', marginBottom: 8 }}>
+                  <span style={S.fieldLabel}>Período</span>
+                  <span style={{ fontSize: 12, color: 'var(--warm-gray)', fontStyle: 'italic' }}>
+                    {regraTemplate
+                      ? `Padrão do template: ${REGRAS_PERIODO.find(r => r.value === regraTemplate)?.label}`
+                      : 'Template sem período padrão'}
+                    {regraTemplate && regra !== regraTemplate && (
+                      <> · <button onClick={() => escolherRegra(regraTemplate)} style={{ ...S.linkBtn, fontStyle: 'italic' }}>voltar ao padrão</button></>
+                    )}
+                  </span>
                 </div>
-                <button onClick={() => { resetUpload(); setTimeout(() => inputRef.current?.click(), 50) }} style={S.actionBtn}>
-                  Trocar
-                </button>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 10 }}>
+                  {REGRAS_PERIODO.map(r => (
+                    <button
+                      key={r.value}
+                      title={r.descricao}
+                      onClick={() => escolherRegra(r.value)}
+                      style={regra === r.value ? { ...S.pillActive, padding: '5px 12px' } : { ...S.pill, padding: '5px 12px' }}
+                    >
+                      {r.label}{r.value === regraTemplate ? ' ★' : ''}
+                    </button>
+                  ))}
+                  <span style={regra === 'personalizado' ? { ...S.pillActive, padding: '5px 12px', cursor: 'default' } : { ...S.pill, padding: '5px 12px', cursor: 'default', opacity: .6 }}>
+                    Personalizado
+                  </span>
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                  <input type="date" value={periodo.inicio} onChange={e => editarData('inicio', e.target.value)} style={{ ...S.input, width: 'auto', padding: '7px 10px', fontSize: 13 }} />
+                  <span style={{ fontSize: 12, color: 'var(--warm-gray)' }}>até</span>
+                  <input type="date" value={periodo.fim} onChange={e => editarData('fim', e.target.value)} style={{ ...S.input, width: 'auto', padding: '7px 10px', fontSize: 13 }} />
+                  <span style={{ fontSize: 13, color: 'var(--bordeaux-mid)', fontWeight: 600 }}>{rotuloPeriodo(periodo)}</span>
+                </div>
+                {relatorio === '0001' && (
+                  <p style={{ fontSize: 12, color: 'var(--warm-gray)', marginTop: 6 }}>Aniversariantes: vale o dia e o mês do nascimento.</p>
+                )}
+              </div>
+            )}
+
+            {/* Quadro: importar do AVEC ou arrastar o arquivo */}
+            <div
+              style={{
+                ...S.uploadZone,
+                padding: nomeArquivo ? '14px' : '28px 24px',
+                ...(arrastando ? { borderColor: 'var(--rose-gold)', background: '#fef5ee' } : {}),
+              }}
+              onClick={() => { if (!avec.rodando) inputRef.current?.click() }}
+              onDragOver={e => { e.preventDefault(); setArrastando(true) }}
+              onDragLeave={() => setArrastando(false)}
+              onDrop={e => { e.preventDefault(); setArrastando(false); const f = e.dataTransfer.files[0]; if (f) processarArquivo(f) }}
+            >
+              {nomeArquivo ? (
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10, textAlign: 'left' }} onClick={e => e.stopPropagation()}>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <p style={{ fontSize: 13, fontWeight: 600, color: 'var(--bordeaux-mid)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      {importacao?.origem === 'avec' ? `Importado do AVEC · ${RELATORIOS.find(r => r.value === importacao.relatorio)?.label}` : nomeArquivo}
+                    </p>
+                    <p style={{ fontSize: 12, color: 'var(--warm-gray)', marginTop: 2 }}>
+                      {dadosImportados.length} registro{dadosImportados.length !== 1 ? 's' : ''} no arquivo
+                      {filtroInfo?.periodoAplicado && importacao?.periodo && ` · ${filtroInfo.noPeriodo} em ${rotuloPeriodo(importacao.periodo)}`}
+                      {filtroInfo && !filtroInfo.periodoAplicado && importacao?.relatorio !== 'arquivo' && ' · arquivo sem data: período não aplicado'}
+                      {filtroInfo && !filtroInfo.statusAplicado && statusSelecionados.size > 0 && ' · sem coluna de status: filtro ignorado'}
+                    </p>
+                  </div>
+                  {relatorio !== 'arquivo' && avec.extensaoOk && (
+                    <button onClick={importarDoAvec} disabled={avec.rodando} style={{ ...S.actionBtn, opacity: avec.rodando ? .5 : 1 }}>
+                      {avec.rodando ? 'Importando…' : 'Reimportar do AVEC'}
+                    </button>
+                  )}
+                  <button onClick={() => { resetUpload(); setTimeout(() => inputRef.current?.click(), 50) }} style={S.actionBtn}>
+                    Trocar arquivo
+                  </button>
+                </div>
+              ) : (
+                <>
+                  {relatorio !== 'arquivo' && (
+                    <>
+                      <button
+                        onClick={e => { e.stopPropagation(); importarDoAvec() }}
+                        disabled={!avec.extensaoOk || avec.rodando}
+                        style={{
+                          display: 'inline-flex', alignItems: 'center', gap: 8, padding: '12px 22px', marginBottom: 12,
+                          background: !avec.extensaoOk ? 'var(--beige)' : 'linear-gradient(135deg, var(--bordeaux-mid) 0%, var(--bordeaux-dark) 100%)',
+                          color: !avec.extensaoOk ? '#c9b8b5' : 'var(--rose-gold-light)',
+                          border: 'none', borderRadius: 10, fontFamily: "'Jost', sans-serif", fontSize: 14, fontWeight: 600, letterSpacing: '.03em',
+                          cursor: !avec.extensaoOk || avec.rodando ? 'not-allowed' : 'pointer',
+                          boxShadow: avec.extensaoOk ? '0 4px 14px rgba(74,18,40,.3)' : 'none',
+                          opacity: avec.rodando ? .7 : 1,
+                        }}
+                      >
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} width={16} height={16}><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                        {avec.rodando ? 'Importando do AVEC…' : `Importar do AVEC · ${rotuloPeriodo(periodo)}`}
+                      </button>
+                      {!avec.extensaoOk && (
+                        <p style={{ fontSize: 12, color: '#92400e', marginBottom: 10 }}>
+                          Extensão não detectada. Instale pelo botão <strong>Extensão</strong> (canto superior direito) ou arraste o arquivo.
+                        </p>
+                      )}
+                    </>
+                  )}
+                  <p style={{ fontSize: 13, color: 'var(--text)', fontWeight: 500, marginBottom: 2 }}>
+                    {relatorio === 'arquivo' ? 'Arraste o arquivo XLSX aqui ou clique para selecionar' : 'ou arraste o XLSX aqui / clique para selecionar'}
+                  </p>
+                  <p style={{ fontSize: 12, color: 'var(--warm-gray)' }}>
+                    {relatorio === 'arquivo'
+                      ? 'Ex.: arquivo gerado no CRM › Recuperação'
+                      : `Arquivo do relatório ${relatorio}: o sistema filtra pelo período acima`}
+                  </p>
+                </>
+              )}
+            </div>
+
+            {/* Andamento da importação automática */}
+            {avec.passos.length > 0 && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginTop: 10 }}>
+                {avec.passos.map(p => (
+                  <div key={p.id} style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: 12, color: p.estado === 'error' ? '#b91c1c' : p.estado === 'done' ? '#15803d' : 'var(--warm-gray)' }}>
+                    <span>{p.icone}</span><span>{p.texto}</span>
+                    {p.link && (
+                      <a href={p.link.href} target="_blank" rel="noopener noreferrer" style={{ color: 'var(--bordeaux-mid)', fontWeight: 600, textDecoration: 'underline' }}>
+                        {p.link.texto}
+                      </a>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {periodoForaDaImportacao && !avec.rodando && (
+              <div style={{ marginTop: 10, fontSize: 12, color: '#92400e', background: '#fffbeb', border: '1px solid #fde68a', borderRadius: 8, padding: '8px 12px' }}>
+                O período ou o relatório mudou depois da importação. Clique em <strong>Reimportar do AVEC</strong> para atualizar.
               </div>
             )}
           </div>

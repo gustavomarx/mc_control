@@ -1,7 +1,11 @@
 'use client'
 
 import { useState } from 'react'
-import type { MensagemTemplate, TipoTemplate, CategoriaTemplate } from '@/types'
+import type { MensagemTemplate, TipoTemplate, CategoriaTemplate, RelatorioTemplate, RegraPeriodoTemplate } from '@/types'
+import type { DadosTemplate } from '@/hooks/useMensagensTemplates'
+import {
+  REGRAS_PERIODO, RELATORIOS, STATUS_OPCOES, calcularPeriodo, rotuloPeriodo, regraLabel, relatorioDoTemplate,
+} from '@/lib/periodo-mensagens'
 
 const VARIAVEIS: string[] = ['{nome}', '{data}', '{hora}', '{servicos}', '{profissional}', '{studio}', '{validade}', '{mensagem}']
 
@@ -23,11 +27,22 @@ const TIPOS: { value: TipoTemplate; label: string }[] = [
 interface Props {
   templates: MensagemTemplate[]
   onClose: () => void
-  onCriar: (data: { titulo: string; tipo: TipoTemplate; categoria: CategoriaTemplate; conteudo: string; ativo: boolean }) => Promise<void>
+  onCriar: (data: DadosTemplate) => Promise<void>
   onAtualizar: (id: string, data: Partial<MensagemTemplate>) => Promise<void>
 }
 
-const formVazio = { titulo: '', tipo: 'ambos' as TipoTemplate, categoria: 'confirmacao' as CategoriaTemplate, conteudo: '', ativo: true }
+const formVazio: DadosTemplate = {
+  titulo: '', tipo: 'ambos', categoria: 'confirmacao', conteudo: '', ativo: true,
+  relatorio: '0051', periodoPadrao: null, statusPadrao: [],
+}
+
+function resumoTemplate(t: MensagemTemplate): string {
+  const rel = relatorioDoTemplate(t)
+  if (rel === 'arquivo') return 'arquivo manual'
+  const partes = [rel, regraLabel(t.periodoPadrao)]
+  if (rel !== '0001' && t.statusPadrao?.length) partes.push(t.statusPadrao.join(', '))
+  return partes.join(' · ')
+}
 
 export default function ModalGerenciarTemplates({ templates, onClose, onCriar, onAtualizar }: Props) {
   const [editando, setEditando] = useState<MensagemTemplate | null>(null)
@@ -44,8 +59,20 @@ export default function ModalGerenciarTemplates({ templates, onClose, onCriar, o
 
   function abrirEditar(t: MensagemTemplate) {
     setEditando(t)
-    setForm({ titulo: t.titulo, tipo: t.tipo, categoria: t.categoria, conteudo: t.conteudo, ativo: t.ativo })
+    setForm({
+      titulo: t.titulo, tipo: t.tipo, categoria: t.categoria, conteudo: t.conteudo, ativo: t.ativo,
+      relatorio: relatorioDoTemplate(t),
+      periodoPadrao: t.periodoPadrao ?? null,
+      statusPadrao: t.statusPadrao ?? [],
+    })
     setCriando(true)
+  }
+
+  function toggleStatus(s: string) {
+    setForm(f => ({
+      ...f,
+      statusPadrao: f.statusPadrao.includes(s) ? f.statusPadrao.filter(x => x !== s) : [...f.statusPadrao, s],
+    }))
   }
 
   function inserirVariavel(v: string) {
@@ -103,7 +130,7 @@ export default function ModalGerenciarTemplates({ templates, onClose, onCriar, o
                   <div key={t.id} className="flex items-center gap-3 p-3 border border-gray-100 rounded-xl hover:bg-gray-50">
                     <div className="flex-1 min-w-0">
                       <p className="text-sm font-medium text-gray-900">{t.titulo}</p>
-                      <p className="text-xs text-gray-400 mt-0.5">{t.categoria} · {t.tipo}</p>
+                      <p className="text-xs text-gray-400 mt-0.5">{t.categoria} · {t.tipo} · {resumoTemplate(t)}</p>
                     </div>
                     <span className={`px-2 py-0.5 rounded-full text-xs font-medium ${
                       t.ativo ? 'bg-emerald-100 text-emerald-700' : 'bg-gray-100 text-gray-500'
@@ -180,6 +207,73 @@ export default function ModalGerenciarTemplates({ templates, onClose, onCriar, o
                   className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-300 resize-none"
                 />
               </div>
+              {/* De onde vêm os contatos */}
+              <div className="rounded-xl border border-gray-100 bg-gray-50/60 p-4 space-y-4">
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="text-xs font-medium text-gray-600 block mb-1">Relatório do AVEC</label>
+                    <select
+                      value={form.relatorio}
+                      onChange={e => setForm(f => ({ ...f, relatorio: e.target.value as RelatorioTemplate }))}
+                      className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-emerald-300"
+                    >
+                      {RELATORIOS.map(r => <option key={r.value} value={r.value}>{r.label}</option>)}
+                    </select>
+                  </div>
+                  {form.relatorio !== 'arquivo' && (
+                    <div>
+                      <label className="text-xs font-medium text-gray-600 block mb-1">Período padrão</label>
+                      <select
+                        value={form.periodoPadrao ?? ''}
+                        onChange={e => setForm(f => ({ ...f, periodoPadrao: (e.target.value || null) as RegraPeriodoTemplate | null }))}
+                        className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-emerald-300"
+                      >
+                        <option value="">Sem padrão (escolhe na hora)</option>
+                        {REGRAS_PERIODO.map(r => <option key={r.value} value={r.value}>{r.label}</option>)}
+                      </select>
+                    </div>
+                  )}
+                </div>
+                {form.relatorio !== 'arquivo' && form.periodoPadrao && (
+                  <p className="text-xs text-gray-500 -mt-2">
+                    {REGRAS_PERIODO.find(r => r.value === form.periodoPadrao)?.descricao}.{' '}
+                    Hoje puxaria: <strong className="text-gray-700">{rotuloPeriodo(calcularPeriodo(form.periodoPadrao))}</strong>
+                  </p>
+                )}
+                {form.relatorio === 'arquivo' && (
+                  <p className="text-xs text-gray-500 -mt-2">
+                    Sem importação automática: a pessoa arrasta o arquivo (ex.: o gerado no CRM › Recuperação).
+                  </p>
+                )}
+
+                {form.relatorio !== '0001' ? (
+                  <div>
+                    <label className="text-xs font-medium text-gray-600 block mb-1">
+                      Filtros de status <span className="font-normal text-gray-400">(pode marcar vários; nenhum = todos)</span>
+                    </label>
+                    <div className="flex flex-wrap gap-1.5">
+                      {STATUS_OPCOES.map(s => {
+                        const on = form.statusPadrao.includes(s)
+                        return (
+                          <button
+                            key={s}
+                            type="button"
+                            onClick={() => toggleStatus(s)}
+                            className={`px-2.5 py-1 rounded-full text-xs font-medium border transition-colors ${
+                              on ? 'bg-emerald-500 text-white border-emerald-500' : 'bg-white text-gray-600 border-gray-200 hover:border-emerald-300'
+                            }`}
+                          >
+                            {on ? '✓ ' : ''}{s}
+                          </button>
+                        )
+                      })}
+                    </div>
+                  </div>
+                ) : (
+                  <p className="text-xs text-gray-500">O relatório de aniversariantes não tem status: entram todos do período.</p>
+                )}
+              </div>
+
               <div className="flex items-center gap-2">
                 <input
                   id="ativo-toggle"

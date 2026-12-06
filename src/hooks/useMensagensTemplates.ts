@@ -1,7 +1,18 @@
 import { useState, useEffect } from 'react'
 import { onTemplatesMensagens, addTemplateMensagem, updateTemplateMensagem } from '@/lib/firestore'
-import type { MensagemTemplate, TipoTemplate, CategoriaTemplate } from '@/types'
+import type { MensagemTemplate, TipoTemplate, CategoriaTemplate, RelatorioTemplate, RegraPeriodoTemplate } from '@/types'
 import { useAuth } from '@/contexts/AuthContext'
+
+export interface DadosTemplate {
+  titulo: string
+  tipo: TipoTemplate
+  categoria: CategoriaTemplate
+  conteudo: string
+  ativo: boolean
+  relatorio: RelatorioTemplate
+  periodoPadrao: RegraPeriodoTemplate | null
+  statusPadrao: string[]
+}
 
 export function useMensagensTemplates() {
   const { usuario } = useAuth()
@@ -16,7 +27,7 @@ export function useMensagensTemplates() {
     return unsub
   }, [])
 
-  async function criar(data: { titulo: string; tipo: TipoTemplate; categoria: CategoriaTemplate; conteudo: string; ativo: boolean }) {
+  async function criar(data: DadosTemplate) {
     if (!usuario) return
     await addTemplateMensagem({ ...data, criadoPor: usuario.uid })
   }

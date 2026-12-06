@@ -434,6 +434,14 @@ export interface FaturamentoRealMes {
 export type TipoTemplate = 'lote' | 'individual' | 'ambos'
 export type CategoriaTemplate = 'confirmacao' | 'lembrete' | 'pos_atendimento' | 'aniversario' | 'cobranca' | 'livre'
 
+// De onde vêm os contatos do template (relatório do AVEC ou arquivo enviado na mão)
+export type RelatorioTemplate = '0051' | '0001' | 'arquivo'
+// Período padrão puxado do AVEC (seg–sáb: D+1 no sábado é segunda). Ver src/lib/periodo-mensagens.ts
+export type RegraPeriodoTemplate =
+  | 'hoje' | 'd+1' | 'd+2' | 'd-1'
+  | 'semana_anterior' | 'semana_atual' | 'proxima_semana'
+  | 'mes_anterior' | 'mes_atual' | 'proximo_mes'
+
 export interface MensagemTemplate {
   id: string
   titulo: string
@@ -442,6 +450,8 @@ export interface MensagemTemplate {
   conteudo: string
   ativo: boolean
   statusPadrao?: string[]
+  relatorio?: RelatorioTemplate
+  periodoPadrao?: RegraPeriodoTemplate | null
   criadoEm: Timestamp
   criadoPor: string
   atualizadoEm: Timestamp

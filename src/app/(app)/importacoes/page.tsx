@@ -12,6 +12,7 @@ import { parseComissoes } from '@/lib/parse-comissoes'
 import { parseCaixa } from '@/lib/parse-caixa'
 import { parseTabelaPrecos } from '@/lib/parse-tabela-precos'
 import { parseFaturamentoReal } from '@/lib/parse-faturamento-real'
+import { traduzirErroAvec } from '@/lib/erros-avec'
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -634,8 +635,12 @@ export default function ImportacoesPage() {
             return next.some(s => s.id === `ext-${msg.key}`) ? next : [...next, { id: `ext-${msg.key}`, icon: '⏳', text: avecLabel(msg.key), state: 'loading' }]
           if (msg.phase === 'extract' && msg.state === 'done')
             return next.map(s => s.id === `ext-${msg.key}` ? { ...s, icon: '✅', state: 'done' } : s)
-          if (msg.phase === 'extract' && msg.state === 'error')
-            return next.map(s => s.id === `ext-${msg.key}` ? { ...s, icon: '❌', state: 'error', text: `${AVEC_LABELS[msg.key]} — ${msg.error ?? ''}` } : s)
+          if (msg.phase === 'extract' && msg.state === 'error') {
+            const t = traduzirErroAvec(msg.error)
+            if (t.semLogin && next.some(s => s.id === '__sem_login')) return next.filter(s => s.id !== `ext-${msg.key}`)
+            if (t.semLogin) return [...next.filter(s => s.id !== `ext-${msg.key}`), { id: '__sem_login', icon: '❌', text: t.texto, state: 'error' }]
+            return next.map(s => s.id === `ext-${msg.key}` ? { ...s, icon: '❌', state: 'error', text: `${avecLabel(msg.key)} — ${t.texto}` } : s)
+          }
 
           if (msg.phase === 'upload' && msg.state === 'opening')
             return [...next, { id: '__upl_header', icon: '', text: '⬆ Importando…', state: 'msg' }]
@@ -644,7 +649,7 @@ export default function ImportacoesPage() {
           if (msg.phase === 'upload' && msg.key && msg.state === 'done')
             return next.map(s => s.id === `upl-${msg.key}` ? { ...s, icon: '✅', state: 'done' } : s)
           if (msg.phase === 'upload' && msg.key && msg.state === 'error')
-            return next.map(s => s.id === `upl-${msg.key}` ? { ...s, icon: '❌', state: 'error', text: `${AVEC_LABELS[msg.key]} — ${msg.error ?? ''}` } : s)
+            return next.map(s => s.id === `upl-${msg.key}` ? { ...s, icon: '❌', state: 'error', text: `${avecLabel(msg.key)} — ${traduzirErroAvec(msg.error).texto}` } : s)
 
           if (msg.phase === 'complete') {
             setAvecRunning(false)
@@ -652,7 +657,9 @@ export default function ImportacoesPage() {
           }
           if (msg.phase === 'error') {
             setAvecRunning(false)
-            return [...next, { id: '__error', icon: '❌', text: msg.error ?? 'Erro desconhecido', state: 'error' }]
+            // "Nenhum arquivo foi extraído" depois do aviso de login é redundante
+            if (next.some(s => s.id === '__sem_login')) return next
+            return [...next, { id: '__error', icon: '❌', text: traduzirErroAvec(msg.error).texto, state: 'error' }]
           }
 
           return next
