@@ -4,6 +4,7 @@ import { useState, useRef, useEffect } from 'react'
 import * as XLSX from 'xlsx'
 import type { MensagemTemplate, RelatorioTemplate, RegraPeriodoTemplate } from '@/types'
 import { useExtensaoAvec } from '@/hooks/useExtensaoAvec'
+import SeletorPeriodo, { type RegraUI } from '@/components/mensagens/SeletorPeriodo'
 import {
   type Periodo, REGRAS_PERIODO, RELATORIOS, STATUS_OPCOES, calcularPeriodo, chave, rotuloPeriodo,
   relatorioDoTemplate, dataNoPeriodo, dataBRparaChave,
@@ -25,8 +26,6 @@ interface RegistroProcessado extends AgendamentoRaw {
   servicos: string[]
   profissionais: string[]
 }
-
-type RegraUI = RegraPeriodoTemplate | 'personalizado'
 
 // ── Utilities ──────────────────────────────────────────────────────────────────
 
@@ -306,16 +305,6 @@ export default function MensagensLote({ templates, isAdmin, onAbrirTemplates }: 
   function escolherRegra(r: RegraPeriodoTemplate) {
     setRegra(r)
     setPeriodo(calcularPeriodo(r))
-  }
-
-  function editarData(campo: 'inicio' | 'fim', valor: string) {
-    if (!valor) return
-    setRegra('personalizado')
-    setPeriodo(p => {
-      const novo = { ...p, [campo]: valor }
-      if (novo.inicio > novo.fim) { if (campo === 'inicio') novo.fim = valor; else novo.inicio = valor }
-      return novo
-    })
   }
 
   const regraTemplate = templateAtivo?.periodoPadrao ?? null
@@ -736,8 +725,14 @@ export default function MensagensLote({ templates, isAdmin, onAbrirTemplates }: 
             {/* Período: padrão do template, customizável antes de importar */}
             {relatorio !== 'arquivo' && (
               <div style={{ marginBottom: 14 }}>
-                <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap', marginBottom: 8 }}>
-                  <span style={S.fieldLabel}>Período</span>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                  <span style={{ ...S.fieldLabel, marginBottom: 0 }}>Período</span>
+                  <SeletorPeriodo
+                    regra={regra}
+                    periodo={periodo}
+                    regraPadrao={regraTemplate}
+                    onAplicar={(r, p) => { setRegra(r); setPeriodo(p) }}
+                  />
                   <span style={{ fontSize: 12, color: 'var(--warm-gray)', fontStyle: 'italic' }}>
                     {regraTemplate
                       ? `Padrão do template: ${REGRAS_PERIODO.find(r => r.value === regraTemplate)?.label}`
@@ -746,27 +741,6 @@ export default function MensagensLote({ templates, isAdmin, onAbrirTemplates }: 
                       <> · <button onClick={() => escolherRegra(regraTemplate)} style={{ ...S.linkBtn, fontStyle: 'italic' }}>voltar ao padrão</button></>
                     )}
                   </span>
-                </div>
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 10 }}>
-                  {REGRAS_PERIODO.map(r => (
-                    <button
-                      key={r.value}
-                      title={r.descricao}
-                      onClick={() => escolherRegra(r.value)}
-                      style={regra === r.value ? { ...S.pillActive, padding: '5px 12px' } : { ...S.pill, padding: '5px 12px' }}
-                    >
-                      {r.label}{r.value === regraTemplate ? ' ★' : ''}
-                    </button>
-                  ))}
-                  <span style={regra === 'personalizado' ? { ...S.pillActive, padding: '5px 12px', cursor: 'default' } : { ...S.pill, padding: '5px 12px', cursor: 'default', opacity: .6 }}>
-                    Personalizado
-                  </span>
-                </div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                  <input type="date" value={periodo.inicio} onChange={e => editarData('inicio', e.target.value)} style={{ ...S.input, width: 'auto', padding: '7px 10px', fontSize: 13 }} />
-                  <span style={{ fontSize: 12, color: 'var(--warm-gray)' }}>até</span>
-                  <input type="date" value={periodo.fim} onChange={e => editarData('fim', e.target.value)} style={{ ...S.input, width: 'auto', padding: '7px 10px', fontSize: 13 }} />
-                  <span style={{ fontSize: 13, color: 'var(--bordeaux-mid)', fontWeight: 600 }}>{rotuloPeriodo(periodo)}</span>
                 </div>
                 {relatorio === '0001' && (
                   <p style={{ fontSize: 12, color: 'var(--warm-gray)', marginTop: 6 }}>Aniversariantes: vale o dia e o mês do nascimento.</p>
