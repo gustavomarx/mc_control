@@ -289,6 +289,30 @@ function SidebarFooter({ nome, onLogout, isAdmin, pathname }: {
           Sair
         </button>
       </div>
+      <VersaoSistema />
     </div>
+  )
+}
+
+// Código do commit + data/hora do deploy (definidos no build, em next.config.ts)
+function VersaoSistema() {
+  const versao = process.env.NEXT_PUBLIC_VERSAO ?? 'dev'
+  const buildEm = process.env.NEXT_PUBLIC_BUILD_EM
+  const ambiente = process.env.NEXT_PUBLIC_AMBIENTE
+  // Horário de Brasília (UTC-3, sem horário de verão) montado à mão: igual no servidor e no navegador
+  const quando = (() => {
+    const ms = buildEm ? Date.parse(buildEm) : NaN
+    if (Number.isNaN(ms)) return ''
+    const d = new Date(ms - 3 * 3_600_000)
+    const p = (n: number) => String(n).padStart(2, '0')
+    return `${p(d.getUTCDate())}/${p(d.getUTCMonth() + 1)}/${String(d.getUTCFullYear()).slice(2)} ${p(d.getUTCHours())}:${p(d.getUTCMinutes())}`
+  })()
+  return (
+    <p
+      title={buildEm ? `Commit ${versao}, publicado em ${quando}` : undefined}
+      style={{ fontSize: 10, color: 'rgba(232,196,168,.35)', fontFamily: "'Jost', sans-serif", letterSpacing: '.04em', margin: 0 }}
+    >
+      Versão {versao}{quando && ` · ${quando}`}{ambiente && ambiente !== 'production' ? ` · ${ambiente}` : ''}
+    </p>
   )
 }
