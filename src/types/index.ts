@@ -16,6 +16,7 @@ export interface PermissoesUsuario {
   financeiro: boolean
   facebook_ads: boolean
   compras: boolean
+  atendimento?: boolean  // Atendimento WhatsApp (verificação de pendências)
 }
 
 export const PERMISSOES_PADRAO: PermissoesUsuario = {
@@ -29,6 +30,7 @@ export const PERMISSOES_PADRAO: PermissoesUsuario = {
   financeiro: false,
   facebook_ads: false,
   compras: false,
+  atendimento: false,
 }
 
 export interface Usuario {

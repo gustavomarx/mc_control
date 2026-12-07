@@ -22,6 +22,7 @@ const MODULOS: { key: keyof Omit<PermissoesUsuario, 'tarefasNivel'>; label: stri
   { key: 'financeiro', label: 'Financeiro' },
   { key: 'facebook_ads', label: 'Facebook Ads' },
   { key: 'compras',    label: 'Compras' },
+  { key: 'atendimento', label: 'Atendimento WhatsApp' },
 ]
 
 export default function UsuariosPage() {

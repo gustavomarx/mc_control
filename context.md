@@ -163,6 +163,22 @@ scripts/seed.ts
   (0001 compara só dia/mês do nascimento)
 - Erros da extensão traduzidos em `src/lib/erros-avec.ts` (redirect para avec.app = "não está logado no AVEC")
 
+## Atendimento WhatsApp (`/atendimento`)
+- Verificação manual (meio-dia / fim do dia) no WhatsApp Web aberto no computador da Gabriela. Só regras, sem IA
+- Permissão `permissoes.atendimento` (Usuários › Módulos › "Atendimento WhatsApp"); admin sempre vê
+- Fluxo: página → `pedirExtensao('waVerificar', { desde })` (`src/lib/extensao.ts`, ponte `MC_EXT_REQUEST`/`MC_EXT_RESPONSE`)
+  → background da extensão injeta `lerConversasWhatsApp` no MAIN world do web.whatsapp.com
+  → `window.require('WAWebCollections').Chat.getModelsArray()`; telefone de `@c.us` = `id.user`; de `@lid` via
+  `contact.phoneNumber` / `WAWebApiContact.getPhoneNumber` / `WAWebLidMigrationUtils.toPn`. Grupos e arquivadas ficam de fora.
+  Mensagens = as que o WhatsApp Web tem em memória (últimas 15 por conversa, texto até 300 caracteres)
+- Regras em `src/lib/atendimento-checks.ts` (`analisar`): sem resposta (meio-dia: só se esperando > 30 min), comprovante
+  sem retorno (nossa mensagem com "comprovante" depois da última fala da cliente), esquecidas (cliente falou antes de hoje,
+  até 7 dias), retorno prometido (regex PROMESSA), não lidas. Opções de dia iguais à barra lateral: Hoje, Ontem,
+  dias da semana (até 6 dias), Últimos 7 dias
+- "Abrir": `waAbrirConversa` tenta `WAWebCmd.Cmd.openChatBottom/openChatAt`; se não confirmar, abre `/send?phone=` na mesma aba
+- LGPD: texto das conversas só na memória da página. `POST /api/atendimento/discord` grava só contagens em
+  `atendimento_verificacoes` e manda ao Discord (env `DISCORD_WEBHOOK_ATENDIMENTO`) primeiro nome + inicial + final do telefone
+
 ## mc_extension (pasta `workspace/mc_extension`, publicada em `public/mc_extension.zip`)
 - O zip é gerado da pasta inteira (manifest na raiz, caminhos com `/`); subir `version` no manifest a cada mudança
 - Importação do AVEC não deixa arquivo no disco (v1.6): o interceptor de `URL.createObjectURL` pega os bytes e

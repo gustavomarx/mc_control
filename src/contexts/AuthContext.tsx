@@ -76,6 +76,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (ROTAS_FINANCEIRO.some(r => match(r))) return p.financeiro
     if (match('/facebook-ads')) return p.facebook_ads
     if (match('/compras')) return !!p.compras
+    if (match('/atendimento')) return !!p.atendimento
     return false
   }
 

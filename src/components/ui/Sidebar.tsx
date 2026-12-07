@@ -6,6 +6,7 @@ import { useAuth } from '@/contexts/AuthContext'
 
 const NAV_TOPO = [
   { href: '/mensagens', label: 'Mensagens' },
+  { href: '/atendimento', label: 'Atendimento' },
 ]
 
 const NAV_OPERACIONAL = [
@@ -111,7 +112,10 @@ export default function Sidebar({ onClose }: SidebarProps) {
 
   if (perfil === 'atendente') {
     const p = usuario?.permissoes
-    const topo = p?.mensagens ? [{ href: '/mensagens', label: 'Mensagens' }] : []
+    const topo = [
+      p?.mensagens   && { href: '/mensagens',   label: 'Mensagens' },
+      p?.atendimento && { href: '/atendimento', label: 'Atendimento' },
+    ].filter(Boolean) as { href: string; label: string }[]
     const operacional = [
       p?.tarefas    && { href: '/tarefas',    label: 'Tarefas' },
       p?.agenda     && { href: '/agenda',     label: 'Agenda' },
