@@ -239,7 +239,7 @@ export default function AtendimentoPage() {
                           )}
                           <span className="text-xs text-rose-700">{haQuanto(i.quando, leitura.em)}</span>
                         </div>
-                        {i.trecho && <p className="text-xs text-gray-500 italic truncate mt-0.5">“{i.trecho}”</p>}
+                        {i.trecho && <Trecho texto={i.trecho} />}
                       </div>
                       <div className="flex gap-1.5 shrink-0">
                         {i.telefone && (
@@ -271,6 +271,24 @@ export default function AtendimentoPage() {
         <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 px-5 py-3 bg-gray-900 text-white text-sm rounded-xl shadow-xl">
           {aviso}
         </div>
+      )}
+    </div>
+  )
+}
+
+// Mensagem em até 3 linhas; clique para ver inteira
+function Trecho({ texto }: { texto: string }) {
+  const [aberto, setAberto] = useState(false)
+  const longo = texto.length > 160 || texto.split('\n').length > 3
+  return (
+    <div className="mt-1">
+      <p className={`text-xs text-gray-600 whitespace-pre-line break-words bg-gray-50 border-l-2 border-gray-200 rounded-r px-2 py-1 ${aberto ? '' : 'line-clamp-3'}`}>
+        {texto}
+      </p>
+      {longo && (
+        <button onClick={() => setAberto(a => !a)} className="text-[11px] text-rose-700 hover:underline mt-0.5">
+          {aberto ? 'mostrar menos' : 'ver mensagem inteira'}
+        </button>
       )}
     </div>
   )

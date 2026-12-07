@@ -34,7 +34,20 @@ async function requisitante(req: NextRequest) {
   }
 }
 
-const MAX_POR_GRUPO = 12
+const MAX_POR_GRUPO = 30
+const LIMITE_DISCORD = 1900  // o Discord aceita até 2000 caracteres por mensagem
+
+// Divide em mensagens de até LIMITE_DISCORD caracteres, sempre em linha inteira
+function dividir(texto: string): string[] {
+  const partes: string[] = []
+  let atual = ''
+  for (const linha of texto.split('\n')) {
+    if (atual && atual.length + linha.length + 1 > LIMITE_DISCORD) { partes.push(atual); atual = '' }
+    atual = atual ? `${atual}\n${linha}` : linha.slice(0, LIMITE_DISCORD)
+  }
+  if (atual) partes.push(atual)
+  return partes
+}
 
 function montarMensagem(rotulo: string, grupos: Entrada['grupos'], quem: string): string {
   const linhas = [`📋 **Atendimento WhatsApp · ${rotulo}**`]
@@ -54,9 +67,7 @@ function montarMensagem(rotulo: string, grupos: Entrada['grupos'], quem: string)
   }
   if (!algum) linhas.push('Nenhuma pendência encontrada. 🎉')
   if (quem) linhas.push('', `-# verificado por ${nomeCurto(quem)}`)
-  let txt = linhas.join('\n')
-  if (txt.length > 1990) txt = txt.slice(0, 1980) + '\n…'
-  return txt
+  return linhas.join('\n')
 }
 
 export async function POST(req: NextRequest) {
@@ -74,12 +85,15 @@ export async function POST(req: NextRequest) {
     const url = process.env.DISCORD_WEBHOOK_ATENDIMENTO
     if (!url) discord = 'sem_webhook'
     else {
-      const r = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ content: montarMensagem(rotulo, corpo.grupos, u.nome), allowed_mentions: { parse: [] } }),
-      }).catch(() => null)
-      discord = r?.ok ? 'enviado' : 'erro'
+      discord = 'enviado'
+      for (const parte of dividir(montarMensagem(rotulo, corpo.grupos, u.nome))) {
+        const r = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ content: parte, allowed_mentions: { parse: [] } }),
+        }).catch(() => null)
+        if (!r?.ok) { discord = 'erro'; break }
+      }
     }
   }
 

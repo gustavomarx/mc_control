@@ -121,7 +121,8 @@ function item(c: ConversaWa, m: { t: number; texto: string } | null, t: number):
     telefone: c.telefone,
     final4: c.telefone.slice(-4),
     quando: t,
-    trecho: (m?.texto ?? '').replace(/\s+/g, ' ').trim().slice(0, 90),
+    // Texto como veio da extensão (até 300 caracteres), mantendo as quebras de linha
+    trecho: (m?.texto ?? '').replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim(),
   }
 }
 
