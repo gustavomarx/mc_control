@@ -29,7 +29,7 @@ export interface Janela {
   incluirEsquecidas: boolean
 }
 
-export type Check = 'sem_resposta' | 'comprovante' | 'esquecida' | 'retorno' | 'nao_lida'
+export type Check = 'sem_resposta' | 'comprovante' | 'pergunta' | 'esquecida' | 'retorno' | 'nao_lida'
 
 export interface ItemCheck {
   conversaId: string
@@ -43,12 +43,17 @@ export interface ItemCheck {
 export const CHECKS: { chave: Check; emoji: string; titulo: string; descricao: string }[] = [
   { chave: 'sem_resposta', emoji: '🔴', titulo: 'Sem resposta',               descricao: 'A última mensagem é da cliente e ninguém respondeu' },
   { chave: 'comprovante',  emoji: '💳', titulo: 'Comprovante sem retorno',    descricao: 'Pedimos o comprovante e a cliente não respondeu' },
+  { chave: 'pergunta',     emoji: '🟣', titulo: 'Pergunta sem resposta',      descricao: 'Fomos os últimos a falar, com uma pergunta, e a cliente não respondeu' },
   { chave: 'esquecida',    emoji: '🟠', titulo: 'Esquecidas (até 7 dias)',     descricao: 'A cliente falou antes de hoje e ficou sem resposta' },
   { chave: 'retorno',      emoji: '🟡', titulo: 'Retorno prometido',          descricao: 'Dissemos que íamos retornar e a cliente não voltou a falar' },
   { chave: 'nao_lida',     emoji: '🔵', titulo: 'Não lidas',                  descricao: 'Conversa com mensagem não lida' },
 ]
 
 const PALAVRA_COMPROVANTE = /comprovante/i
+// Assinatura do estúdio (ex.: "*Simone | Studio Meus Cílios*"): mensagem nossa, mesmo que
+// o WhatsApp Web não a marque como enviada por nós (mensagens da Simone em outro computador)
+const ASSINATURA_STUDIO = /\*[^*\n]*studio\s+meus\s+c[ií]lios[^*\n]*\*|^\s*studio\s+meus\s+c[ií]lios/i
+const ehPergunta = (texto: string) => texto.replace(/https?:\/\/\S+/gi, '').includes('?')
 const PROMESSA = /\b(vou (verificar|ver|checar|confirmar|consultar|olhar)|te (aviso|retorno|confirmo|falo|mando|envio)|j[áa] te (retorno|aviso|falo|confirmo|chamo)|retorno (em breve|j[áa]|assim)|assim que (eu )?(souber|tiver|conseguir|verificar|confirmar)|vou te (retornar|avisar|chamar|mandar|enviar)|aguarda (s[óo] )?um (pouquinho|momento|minuto))/i
 
 const DIA = 86_400
@@ -121,13 +126,17 @@ function item(c: ConversaWa, m: { t: number; texto: string } | null, t: number):
 }
 
 export function analisar(conversas: ConversaWa[], janela: Janela, agora = new Date()): Record<Check, ItemCheck[]> {
-  const r: Record<Check, ItemCheck[]> = { sem_resposta: [], comprovante: [], esquecida: [], retorno: [], nao_lida: [] }
+  const r: Record<Check, ItemCheck[]> = { sem_resposta: [], comprovante: [], pergunta: [], esquecida: [], retorno: [], nao_lida: [] }
   const agoraS = seg(agora)
   const inicioHoje = seg(inicioDoDia(agora))
   const dentro = (t: number) => t >= janela.inicio && t <= janela.fim
+  // Na janela e esperando o mínimo (meio-dia: 30 min)
+  const conta = (t: number) => dentro(t) && agoraS - t >= janela.esperaMin
 
   for (const c of conversas) {
-    const msgs = [...c.mensagens].sort((a, b) => a.t - b.t)
+    const msgs = c.mensagens
+      .map(m => (m.deMim || !ASSINATURA_STUDIO.test(m.texto) ? m : { ...m, deMim: true }))
+      .sort((a, b) => a.t - b.t)
     const ultima = msgs[msgs.length - 1]
 
     if (c.naoLidas !== 0 && dentro(c.t)) r.nao_lida.push(item(c, ultima ?? null, c.t))
@@ -135,7 +144,7 @@ export function analisar(conversas: ConversaWa[], janela: Janela, agora = new Da
 
     if (!ultima.deMim) {
       // Cliente falou por último
-      if (dentro(ultima.t) && agoraS - ultima.t >= janela.esperaMin) r.sem_resposta.push(item(c, ultima, ultima.t))
+      if (conta(ultima.t)) r.sem_resposta.push(item(c, ultima, ultima.t))
       else if (janela.incluirEsquecidas && ultima.t < inicioHoje && ultima.t >= inicioHoje - 7 * DIA) r.esquecida.push(item(c, ultima, ultima.t))
       continue
     }
@@ -143,14 +152,19 @@ export function analisar(conversas: ConversaWa[], janela: Janela, agora = new Da
     // Nós falamos por último: olha nossas mensagens depois da última fala da cliente
     const nossas: MensagemWa[] = []
     for (let i = msgs.length - 1; i >= 0 && msgs[i].deMim; i--) nossas.unshift(msgs[i])
+    const daMaisNova = [...nossas].reverse()
 
-    const comp = [...nossas].reverse().find(m => PALAVRA_COMPROVANTE.test(m.texto))
+    // 1) Pedido de comprovante tem prioridade (costuma vir com "?")
+    const comp = daMaisNova.find(m => PALAVRA_COMPROVANTE.test(m.texto))
     if (comp) {
-      if (dentro(comp.t)) r.comprovante.push(item(c, comp, comp.t))
+      if (conta(comp.t)) r.comprovante.push(item(c, comp, comp.t))
       continue
     }
-    const prom = [...nossas].reverse().find(m => PROMESSA.test(m.texto))
-    if (prom && dentro(prom.t)) r.retorno.push(item(c, prom, prom.t))
+    // 2) Pergunta x promessa: vale a mais recente (pergunta → a cliente deve; promessa → nós devemos)
+    const chave = daMaisNova.find(m => PROMESSA.test(m.texto) || ehPergunta(m.texto))
+    if (!chave || !conta(chave.t)) continue
+    if (PROMESSA.test(chave.texto)) r.retorno.push(item(c, chave, chave.t))
+    else r.pergunta.push(item(c, chave, chave.t))
   }
 
   for (const k of Object.keys(r) as Check[]) r[k].sort((a, b) => a.quando - b.quando)

@@ -171,10 +171,13 @@ scripts/seed.ts
   → `window.require('WAWebCollections').Chat.getModelsArray()`; telefone de `@c.us` = `id.user`; de `@lid` via
   `contact.phoneNumber` / `WAWebApiContact.getPhoneNumber` / `WAWebLidMigrationUtils.toPn`. Grupos e arquivadas ficam de fora.
   Mensagens = as que o WhatsApp Web tem em memória (últimas 15 por conversa, texto até 300 caracteres)
-- Regras em `src/lib/atendimento-checks.ts` (`analisar`): sem resposta (meio-dia: só se esperando > 30 min), comprovante
-  sem retorno (nossa mensagem com "comprovante" depois da última fala da cliente), esquecidas (cliente falou antes de hoje,
-  até 7 dias), retorno prometido (regex PROMESSA), não lidas. Opções de dia iguais à barra lateral: Hoje, Ontem,
-  dias da semana (até 6 dias), Últimos 7 dias
+- Regras em `src/lib/atendimento-checks.ts` (`analisar`): sem resposta, comprovante sem retorno (nossa mensagem com
+  "comprovante" depois da última fala da cliente; prioridade), pergunta sem resposta (nossa mensagem com "?", ignorando
+  links) x retorno prometido (regex PROMESSA): vale a mais recente das duas; esquecidas (cliente falou antes de hoje,
+  até 7 dias), não lidas. Meio-dia: só conta o que espera há mais de 30 min. Opções de dia iguais à barra lateral:
+  Hoje, Ontem, dias da semana (até 6 dias), Últimos 7 dias
+- Mensagem com a assinatura `*... Studio Meus Cílios ...*` (negrito) ou começando com "Studio Meus Cílios" conta como
+  nossa (`ASSINATURA_STUDIO`): as da Simone chegavam como se fossem da cliente
 - "Abrir": `waAbrirConversa` tenta `WAWebCmd.Cmd.openChatBottom/openChatAt`; se não confirmar, abre `/send?phone=` na mesma aba
 - LGPD: texto das conversas só na memória da página. `POST /api/atendimento/discord` grava só contagens em
   `atendimento_verificacoes` e manda ao Discord (env `DISCORD_WEBHOOK_ATENDIMENTO`) primeiro nome + inicial + final do telefone
