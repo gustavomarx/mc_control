@@ -54,6 +54,7 @@ const PALAVRA_COMPROVANTE = /comprovante/i
 // o WhatsApp Web não a marque como enviada por nós (mensagens da Simone em outro computador)
 const ASSINATURA_STUDIO = /\*[^*\n]*studio\s+meus\s+c[ií]lios[^*\n]*\*|^\s*studio\s+meus\s+c[ií]lios/i
 const ehPergunta = (texto: string) => texto.replace(/https?:\/\/\S+/gi, '').includes('?')
+const ehFigurinha = (m: MensagemWa) => m.tipo === 'sticker'
 const PROMESSA = /\b(vou (verificar|ver|checar|confirmar|consultar|olhar)|te (aviso|retorno|confirmo|falo|mando|envio)|j[áa] te (retorno|aviso|falo|confirmo|chamo)|retorno (em breve|j[áa]|assim)|assim que (eu )?(souber|tiver|conseguir|verificar|confirmar)|vou te (retornar|avisar|chamar|mandar|enviar)|aguarda (s[óo] )?um (pouquinho|momento|minuto))/i
 
 const DIA = 86_400
@@ -135,12 +136,16 @@ export function analisar(conversas: ConversaWa[], janela: Janela, agora = new Da
   const conta = (t: number) => dentro(t) && agoraS - t >= janela.esperaMin
 
   for (const c of conversas) {
-    const msgs = c.mensagens
+    const todas = [...c.mensagens].sort((a, b) => a.t - b.t)
+    // Figurinha não conta: nem como mensagem da cliente, nem como nossa
+    const msgs = todas
+      .filter(m => !ehFigurinha(m))
       .map(m => (m.deMim || !ASSINATURA_STUDIO.test(m.texto) ? m : { ...m, deMim: true }))
-      .sort((a, b) => a.t - b.t)
     const ultima = msgs[msgs.length - 1]
 
-    if (c.naoLidas !== 0 && dentro(c.t)) r.nao_lida.push(item(c, ultima ?? null, c.t))
+    // Não lida: ignora se tudo o que está sem ler é figurinha (-1 = marcada como não lida à mão)
+    const naoLidasSoFigurinha = c.naoLidas > 0 && todas.length >= c.naoLidas && todas.slice(-c.naoLidas).every(ehFigurinha)
+    if (c.naoLidas !== 0 && !naoLidasSoFigurinha && dentro(c.t)) r.nao_lida.push(item(c, ultima ?? null, c.t))
     if (!ultima) continue
 
     if (!ultima.deMim) {

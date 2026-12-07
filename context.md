@@ -176,6 +176,7 @@ scripts/seed.ts
   links) x retorno prometido (regex PROMESSA): vale a mais recente das duas; esquecidas (cliente falou antes de hoje,
   até 7 dias), não lidas. Meio-dia: só conta o que espera há mais de 30 min. Opções de dia iguais à barra lateral:
   Hoje, Ontem, dias da semana (até 6 dias), Últimos 7 dias
+- Figurinhas (tipo `sticker`) são ignoradas em todas as checagens, inclusive não lidas
 - Mensagem com a assinatura `*... Studio Meus Cílios ...*` (negrito) ou começando com "Studio Meus Cílios" conta como
   nossa (`ASSINATURA_STUDIO`): as da Simone chegavam como se fossem da cliente
 - "Abrir": `waAbrirConversa` tenta `WAWebCmd.Cmd.openChatBottom/openChatAt`; se não confirmar, abre `/send?phone=` na mesma aba
