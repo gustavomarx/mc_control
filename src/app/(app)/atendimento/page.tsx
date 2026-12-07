@@ -28,7 +28,7 @@ type EstadoExt = 'verificando' | 'ok' | 'ausente' | 'desatualizada'
 export default function AtendimentoPage() {
   const [ext, setExt] = useState<{ estado: EstadoExt; versao: string | null }>({ estado: 'verificando', versao: null })
   const [opcao, setOpcao] = useState<OpcaoDia>(() => opcaoSugerida())
-  const [enviarDiscord, setEnviarDiscord] = useState(true)
+  const [enviarDiscord, setEnviarDiscord] = useState(false)  // desligado por padrão: envio só quando a pessoa marcar
   const [lendo, setLendo] = useState(false)
   const [erro, setErro] = useState<{ texto: string; diag?: Record<string, unknown> } | null>(null)
   const [leitura, setLeitura] = useState<{ conversas: ConversaWa[]; total: number; semTelefone: number; em: Date } | null>(null)
