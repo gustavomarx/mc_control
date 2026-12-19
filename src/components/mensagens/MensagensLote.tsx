@@ -472,8 +472,8 @@ export default function MensagensLote({ templates, isAdmin, onAbrirTemplates }: 
       .map(i => ({ index: i, url: buildWaUrl(comTelefone[i].celular, getMensagem(i)) }))
 
     if (!itens.length) { showToast('Nenhuma mensagem selecionada.'); return }
-    if (!versaoMinima(versaoExtensao, '1.8')) {
-      showToast('Atualize a extensão (versão 1.8) para o envio automático.')
+    if (!versaoMinima(versaoExtensao, '1.9')) {
+      showToast('Atualize a extensão (versão 1.9) para o envio automático.')
       setModalAjudaExtensao(true)
       return
     }
