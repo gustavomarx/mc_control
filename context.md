@@ -189,7 +189,11 @@ scripts/seed.ts
   bloqueia o clique no `<a download href="blob:">`; `vigiarDownloadsAvec()` cancela/apaga (`removeFile` + `erase`)
   qualquer download vindo de avec.beauty/avec.app enquanto a aba do AVEC está aberta (+8s).
   `DownloadItem` não tem `tabId`: reconhecer o download pela origem
-- Envio semi-automático: abre WhatsApp Web numa aba compartilhada, usuário confirma cada envio
+- Envio automático (extensão 1.8+): a página manda a fila para a mc_extension (`waEnvioIniciar`). O background abre cada
+  link /send numa aba nova (chrome.tabs.create, sem bloqueio de pop-up), sorteia a espera entre min e max segundos
+  contada desde a abertura; o content_wa.js (só age em aba da fila, `WA_ENVIO_CONFIG`) espera carregar, espera até o
+  horário, dá Enter, confirma o campo vazio, espera 5 s e avisa (`WA_ENVIO_RESULTADO`); o background fecha e abre a
+  próxima. Andamento para a página por `MC_WA_ENVIO_STATUS` (abrindo/enviado/falhou/concluido/abortado). Padrão 30–60 s
 - Histórico salvo em `mensagens_enviadas`
 
 ## Módulo Tarefas

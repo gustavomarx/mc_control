@@ -4,6 +4,7 @@ import { useState, useRef, useEffect } from 'react'
 import * as XLSX from 'xlsx'
 import type { MensagemTemplate, RelatorioTemplate, RegraPeriodoTemplate } from '@/types'
 import { useExtensaoAvec } from '@/hooks/useExtensaoAvec'
+import { detectarExtensao, pedirExtensao, versaoMinima } from '@/lib/extensao'
 import SeletorPeriodo, { type RegraUI } from '@/components/mensagens/SeletorPeriodo'
 import {
   type Periodo, REGRAS_PERIODO, RELATORIOS, STATUS_OPCOES, calcularPeriodo, chave, rotuloPeriodo,
@@ -249,14 +250,15 @@ export default function MensagensLote({ templates, isAdmin, onAbrirTemplates }: 
 
   const [modalAjudaExtensao, setModalAjudaExtensao] = useState(false)
   const [modalConfirm, setModalConfirm] = useState(false)
-  const [progresso, setProgresso] = useState<{ atual: number; total: number } | null>(null)
+  // Envio automático: a fila roda na mc_extension (abre cada conversa, espera o tempo sorteado
+  // contado desde a abertura, dá Enter, espera 5 s, fecha e abre a próxima)
+  const [progresso, setProgresso] = useState<{ atual: number; total: number; enviarEm: number } | null>(null)
   const [countdown, setCountdown] = useState<number | null>(null)
-  const [delayMin, setDelayMin] = useState(20)
-  const [delayMax, setDelayMax] = useState(45)
-  const abortadoRef = useRef(false)
-  const skipDelayRef = useRef(false)
-  const waTabRef = useRef<Window | null>(null)
-  const proximoResolveRef = useRef<(() => void) | null>(null)
+  const [delayMin, setDelayMin] = useState(30)
+  const [delayMax, setDelayMax] = useState(60)
+  const [falhas, setFalhas] = useState<Record<number, string>>({})
+  const [versaoExtensao, setVersaoExtensao] = useState<string | null>(null)
+  const totalFilaRef = useRef(0)
 
   const [toast, setToast] = useState('')
   const toastTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
@@ -427,79 +429,75 @@ export default function MensagensLote({ templates, isAdmin, onAbrirTemplates }: 
 
   // ── Auto-send ──────────────────────────────────────────────────────────────────
 
+  // Versão da extensão (a fila de envio precisa da 1.8+)
+  useEffect(() => {
+    detectarExtensao().then(r => setVersaoExtensao(r.instalada ? (r.versao ?? '0') : null))
+  }, [])
+
+  // Andamento da fila, enviado pela extensão
+  useEffect(() => {
+    function onMsg(e: MessageEvent) {
+      if (e.source !== window || e.data?.type !== 'MC_WA_ENVIO_STATUS') return
+      const s = e.data.detail as { fase: string; index?: number; k?: number; total?: number; enviarEm?: number; motivo?: string; enviadas?: number; falhas?: number }
+      if (s.fase === 'abrindo' && s.k && s.total && s.enviarEm) {
+        setProgresso({ atual: s.k, total: s.total, enviarEm: s.enviarEm })
+      } else if (s.fase === 'enviado' && s.index !== undefined) {
+        marcarEnviada(s.index)
+      } else if (s.fase === 'falhou' && s.index !== undefined) {
+        setFalhas(prev => ({ ...prev, [s.index!]: s.motivo ?? 'não enviada' }))
+      } else if (s.fase === 'concluido' || s.fase === 'abortado') {
+        setProgresso(null)
+        setCountdown(null)
+        if (s.fase === 'abortado') showToast('Envio cancelado.')
+        else showToast(`✦ ${s.enviadas ?? 0} enviada${s.enviadas === 1 ? '' : 's'}${s.falhas ? ` · ${s.falhas} não enviada${s.falhas === 1 ? '' : 's'}` : ''}`)
+      }
+    }
+    window.addEventListener('message', onMsg)
+    return () => window.removeEventListener('message', onMsg)
+  }, [])
+
+  // Contagem regressiva até o Enter da mensagem atual
+  useEffect(() => {
+    if (!progresso) return
+    const tick = () => setCountdown(Math.max(0, Math.ceil((progresso.enviarEm - Date.now()) / 1000)))
+    tick()
+    const t = setInterval(tick, 1000)
+    return () => clearInterval(t)
+  }, [progresso])
+
   async function iniciarEnvioAutomatico() {
     const itens = Array.from(cardsSelecionados)
       .filter(i => !enviadas.has(i))
+      .sort((a, b) => a - b)
       .map(i => ({ index: i, url: buildWaUrl(comTelefone[i].celular, getMensagem(i)) }))
 
     if (!itens.length) { showToast('Nenhuma mensagem selecionada.'); return }
-
-    abortadoRef.current = false
-    skipDelayRef.current = false
-
-    for (let k = 0; k < itens.length; k++) {
-      if (abortadoRef.current) break
-
-      const { index, url } = itens[k]
-
-      // Abre (ou reutiliza) aba nomeada
-      waTabRef.current = window.open(url, 'wa-sender-tab')
-      waTabRef.current?.focus()
-
-      setProgresso({ atual: k + 1, total: itens.length })
-      setCountdown(null)
-
-      // Aguarda a aba fechar (extensão fecha após enviar)
-      await new Promise<void>(resolve => {
-        const poll = setInterval(() => {
-          if (abortadoRef.current || !waTabRef.current || waTabRef.current.closed) {
-            clearInterval(poll)
-            resolve()
-          }
-        }, 1000)
-        proximoResolveRef.current = () => { clearInterval(poll); resolve() }
-      })
-
-      if (abortadoRef.current) break
-
-      marcarEnviada(index)
-
-      // Delay aleatório entre mensagens (exceto após a última)
-      if (k < itens.length - 1 && !abortadoRef.current) {
-        const secs = Math.floor(Math.random() * (delayMax - delayMin + 1)) + delayMin
-        skipDelayRef.current = false
-        for (let t = secs; t > 0; t--) {
-          if (abortadoRef.current || skipDelayRef.current) break
-          setCountdown(t)
-          await new Promise<void>(r => setTimeout(r, 1000))
-        }
-        setCountdown(null)
-        if (abortadoRef.current) break
-      }
+    if (!versaoMinima(versaoExtensao, '1.8')) {
+      showToast('Atualize a extensão (versão 1.8) para o envio automático.')
+      setModalAjudaExtensao(true)
+      return
     }
 
-    if (!abortadoRef.current) {
-      waTabRef.current = null
-      setProgresso(null)
-      setCountdown(null)
-      showToast(`✦ ${itens.length} mensagem${itens.length !== 1 ? 's' : ''} enviada${itens.length !== 1 ? 's' : ''} com sucesso!`)
+    setFalhas(prev => { const n = { ...prev }; itens.forEach(it => delete n[it.index]); return n })
+    totalFilaRef.current = itens.length
+    try {
+      const r = await pedirExtensao<{ ok: boolean; erro?: string }>('waEnvioIniciar', {
+        itens, esperaMin: delayMin, esperaMax: Math.max(delayMin, delayMax), posEnvioSeg: 5,
+      }, 10_000)
+      if (!r?.ok) showToast(r?.erro ?? 'Não consegui iniciar o envio.')
+    } catch (e) {
+      showToast(e instanceof Error ? e.message : 'Não consegui iniciar o envio.')
     }
   }
 
   function pularDelay() {
-    skipDelayRef.current = true
+    pedirExtensao('waEnvioPular', {}, 5_000).catch(() => {})
   }
 
   function abortar() {
-    abortadoRef.current = true
-    skipDelayRef.current = true
-    proximoResolveRef.current?.()
-    proximoResolveRef.current = null
-    if (waTabRef.current && !waTabRef.current.closed) waTabRef.current.close()
-    waTabRef.current = null
+    pedirExtensao('waEnvioAbortar', {}, 5_000).catch(() => {})
     setProgresso(null)
     setCountdown(null)
-    showToast('Envio cancelado.')
   }
 
   const qtdSelecionadas = Array.from(cardsSelecionados).filter(i => !enviadas.has(i)).length
@@ -937,32 +935,32 @@ export default function MensagensLote({ templates, isAdmin, onAbrirTemplates }: 
                 <div style={{ background: 'var(--bordeaux-dark)', borderTop: '2px solid var(--bordeaux-light)', borderRadius: 10, padding: '14px 20px', display: 'flex', flexDirection: 'column', gap: 10, boxShadow: '0 4px 16px rgba(74,18,40,.35)' }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 7, flex: 1, fontFamily: "'Jost', sans-serif", fontSize: 14, color: 'var(--rose-gold-light)' }}>
-                      {countdown !== null ? (
+                      {countdown !== null && countdown > 0 ? (
                         <>
-                          Próxima em… <strong style={{ color: '#fff', fontSize: 16, minWidth: 22, textAlign: 'right' }}>{countdown}s</strong>
+                          WhatsApp aberto · envia em <strong style={{ color: '#fff', fontSize: 16, minWidth: 22, textAlign: 'right' }}>{countdown}s</strong>
                           <span style={{ color: 'rgba(255,255,255,.5)', fontSize: 12, marginLeft: 2 }}>({progresso.atual} de {progresso.total})</span>
                         </>
                       ) : (
                         <>
-                          Aguardando WA… <strong style={{ color: '#fff', fontSize: 16 }}>{progresso.atual}</strong> de <strong style={{ color: '#fff', fontSize: 16 }}>{progresso.total}</strong>
+                          Enviando… <strong style={{ color: '#fff', fontSize: 16 }}>{progresso.atual}</strong> de <strong style={{ color: '#fff', fontSize: 16 }}>{progresso.total}</strong>
                         </>
                       )}
                     </div>
                     <button onClick={abortar} style={{ background: 'rgba(255,255,255,.1)', border: '1px solid rgba(255,255,255,.2)', color: 'var(--rose-gold-light)', padding: '6px 14px', borderRadius: 20, fontFamily: "'Jost', sans-serif", fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>
                       Abortar
                     </button>
-                    {countdown !== null && (
+                    {countdown !== null && countdown > 0 && (
                       <button onClick={pularDelay} style={{ background: 'rgba(255,255,255,.15)', border: '1px solid rgba(255,255,255,.3)', color: '#fff', padding: '6px 16px', borderRadius: 20, fontFamily: "'Jost', sans-serif", fontSize: 12, fontWeight: 700, cursor: 'pointer' }}>
-                        Pular espera →
+                        Enviar agora →
                       </button>
                     )}
                   </div>
                   <div style={{ height: 5, background: 'rgba(255,255,255,.12)', borderRadius: 10, overflow: 'hidden' }}>
                     <div style={{ height: '100%', background: 'linear-gradient(90deg, var(--rose-gold) 0%, #e8b08a 100%)', borderRadius: 10, width: `${((progresso.atual - 1) / progresso.total) * 100}%`, transition: 'width .4s ease' }} />
                   </div>
-                  {countdown !== null && (
+                  {countdown !== null && countdown > 0 && (
                     <div style={{ height: 3, background: 'rgba(255,255,255,.08)', borderRadius: 10, overflow: 'hidden' }}>
-                      <div style={{ height: '100%', background: 'rgba(255,255,255,.35)', borderRadius: 10, width: `${(countdown / delayMax) * 100}%`, transition: 'width 1s linear' }} />
+                      <div style={{ height: '100%', background: 'rgba(255,255,255,.35)', borderRadius: 10, width: `${Math.min(100, (countdown / Math.max(delayMax, 1)) * 100)}%`, transition: 'width 1s linear' }} />
                     </div>
                   )}
                 </div>
@@ -1012,6 +1010,11 @@ export default function MensagensLote({ templates, isAdmin, onAbrirTemplates }: 
                           </div>
 
                           <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexShrink: 0 }}>
+                            {!isEnviada && falhas[i] && (
+                              <span title={falhas[i]} style={{ fontSize: 11, fontWeight: 600, color: '#b91c1c', background: '#fef2f2', border: '1px solid #fca5a5', padding: '3px 10px', borderRadius: 20 }}>
+                                Não enviada: {falhas[i]}
+                              </span>
+                            )}
                             {isEnviada ? (
                               <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 11, fontWeight: 600, color: 'var(--bordeaux-light)', background: '#fde8d5', border: '1px solid var(--rose-gold-light)', padding: '3px 10px', borderRadius: 20, letterSpacing: '.04em', textTransform: 'uppercase' }}>
                                 ✦ Enviada
@@ -1174,22 +1177,22 @@ export default function MensagensLote({ templates, isAdmin, onAbrirTemplates }: 
               Confirmar envio
             </h3>
             <p style={{ fontFamily: "'Jost', sans-serif", fontSize: 15, color: 'var(--text)', lineHeight: 1.6 }}>
-              Serão enviadas mensagens para <strong>{qtdSelecionadas} cliente{qtdSelecionadas !== 1 ? 's' : ''}</strong> automaticamente. A extensão WA Auto Sender cuidará do envio.
+              Serão enviadas mensagens para <strong>{qtdSelecionadas} cliente{qtdSelecionadas !== 1 ? 's' : ''}</strong> automaticamente. A extensão abre uma conversa por vez e dá o Enter sozinha.
             </p>
             <div style={{ background: 'var(--cream)', border: '1px solid var(--beige)', borderRadius: 8, padding: '12px 14px', width: '100%' }}>
               <p style={{ fontFamily: "'Jost', sans-serif", fontSize: 12, color: 'var(--warm-gray)', marginBottom: 10 }}>
-                Após cada confirmação, aguarda um tempo aleatório antes de abrir a próxima — para evitar bloqueio por bot.
+                Tempo aleatório com a conversa aberta antes de dar o Enter, contado desde a abertura (o WhatsApp leva uns 15 s para carregar). Depois do envio espera 5 s, fecha e abre a próxima.
               </p>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontFamily: "'Jost', sans-serif", fontSize: 13 }}>
-                <span style={{ color: 'var(--warm-gray)', whiteSpace: 'nowrap' }}>Espera:</span>
+                <span style={{ color: 'var(--warm-gray)', whiteSpace: 'nowrap' }}>Enviar entre</span>
                 <input
-                  type="number" min={5} max={120} value={delayMin}
-                  onChange={e => setDelayMin(Math.max(5, parseInt(e.target.value) || 5))}
+                  type="number" min={10} max={300} value={delayMin}
+                  onChange={e => setDelayMin(Math.max(10, parseInt(e.target.value) || 10))}
                   style={{ width: 54, border: '1.5px solid var(--beige)', borderRadius: 6, padding: '4px 8px', fontSize: 13, fontFamily: "'Jost', sans-serif", textAlign: 'center', color: 'var(--text)', background: '#fff', outline: 'none' }}
                 />
-                <span style={{ color: 'var(--warm-gray)' }}>a</span>
+                <span style={{ color: 'var(--warm-gray)' }}>e</span>
                 <input
-                  type="number" min={5} max={120} value={delayMax}
+                  type="number" min={10} max={300} value={delayMax}
                   onChange={e => setDelayMax(Math.max(delayMin, parseInt(e.target.value) || delayMin))}
                   style={{ width: 54, border: '1.5px solid var(--beige)', borderRadius: 6, padding: '4px 8px', fontSize: 13, fontFamily: "'Jost', sans-serif", textAlign: 'center', color: 'var(--text)', background: '#fff', outline: 'none' }}
                 />
